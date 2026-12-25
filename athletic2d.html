@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><title>アスレチック</title>
+<style>body{margin:0;background:#112;color:#fff;font-family:sans-serif;text-align:center}canvas{background:#8cf;max-width:100%}</style></head>
+<body><h3>←→ / A D で移動、Space / ↑ でジャンプ(2段ジャンプ可)、R でリスタート<br>タッチ: 画面左端=左、左中=右、右半分タップ=ジャンプ</h3>
+<canvas id="c" width="800" height="450"></canvas>
+<script>
+const c=document.getElementById('c'),x=c.getContext('2d');
+const P=[[0,400,300],[360,380,100],[520,340,100],[680,300,100],[860,300,60],[980,340,80],[1120,280,100],[1280,240,80],[1420,300,60],[1540,250,60],[1660,200,60],[1780,260,200],[2040,220,80],[2180,180,80],[2320,240,60],[2440,300,300]];
+const SP=[[700,300,10,20],[1800,260,10,20],[2480,300,10,20]];
+const COINS=[[400,350],[560,310],[1150,250],[1310,210],[1690,170],[2070,190],[2210,150],[2350,210]];
+const GOAL={x:2650,y:200,w:20,h:100};
+let p,cam,coins,t,state;
+function reset(){p={x:50,y:300,w:24,h:30,vx:0,vy:0,g:0,j:2};cam=0;coins=COINS.map(a=>({x:a[0],y:a[1],got:0}));t=0;state='play'}
+reset();
+const k={};
+onkeydown=e=>{if(k[e.code])return;k[e.code]=1;if(['Space','ArrowUp','KeyW'].includes(e.code)){e.preventDefault();if(p.j>0&&state=='play'){p.vy=-11;p.j--}}if(e.code=='KeyR')reset()};
+onkeyup=e=>k[e.code]=0;
+function jump(){if(state=='play'&&p.j>0){p.vy=-11;p.j--}}
+function touch(e){e.preventDefault();k.ArrowLeft=k.ArrowRight=0;
+const r=c.getBoundingClientRect();
+for(const t of e.touches){const px=(t.clientX-r.left)/r.width;
+if(px<.25)k.ArrowLeft=1;else if(px<.5)k.ArrowRight=1;}
+if(e.type=='touchstart')for(const t of e.changedTouches){const px=(t.clientX-r.left)/r.width;
+if(px>=.5){if(state!='play')reset();else jump()}}}
+['touchstart','touchmove','touchend','touchcancel'].forEach(n=>c.addEventListener(n,touch,{passive:false}));
+const hit=(a,b)=>a.x<b.x+b.w&&a.x+a.w>b.x&&a.y<b.y+b.h&&a.y+a.h>b.y;
+function step(){
+if(state!='play')return;t++;
+p.vx=((k.ArrowRight||k.KeyD)?4:0)-((k.ArrowLeft||k.KeyA)?4:0);
+p.x+=p.vx;p.vy+=0.55;p.y+=p.vy;
+for(const[a,b,w]of P){const r={x:a,y:b,w:w,h:200};
+if(p.vy>=0&&p.x+p.w>a&&p.x<a+w&&p.y+p.h>=b&&p.y+p.h-p.vy<=b+2){p.y=b-p.h;p.vy=0;p.j=2}}
+if(p.x<0)p.x=0;
+for(const s of SP)if(hit(p,{x:s[0],y:s[1]-s[3],w:s[2]*2,h:s[3]}))state='dead';
+if(p.y>520)state='dead';
+for(const o of coins)if(!o.got&&hit(p,{x:o.x-8,y:o.y-8,w:16,h:16}))o.got=1;
+if(hit(p,GOAL))state='win';
+cam=Math.max(0,p.x-300);
+}
+function draw(){
+x.clearRect(0,0,800,450);x.save();x.translate(-cam,0);
+x.fillStyle='#4a4';for(const[a,b,w]of P){x.fillRect(a,b,w,300);x.fillStyle='#2a2';x.fillRect(a,b,w,8);x.fillStyle='#4a4'}
+x.fillStyle='#c22';for(const s of SP){for(let i=0;i<2;i++){x.beginPath();x.moveTo(s[0]+i*s[2],s[1]);x.lineTo(s[0]+i*s[2]+s[2]/2,s[1]-s[3]);x.lineTo(s[0]+(i+1)*s[2],s[1]);x.fill()}}
+x.fillStyle='gold';for(const o of coins)if(!o.got){x.beginPath();x.arc(o.x,o.y,8,0,7);x.fill()}
+x.fillStyle='#fff';x.fillRect(GOAL.x,GOAL.y,GOAL.w,GOAL.h);x.fillStyle='#e33';x.fillRect(GOAL.x+GOAL.w,GOAL.y,40,25);
+x.fillStyle='#36f';x.fillRect(p.x,p.y,p.w,p.h);x.fillStyle='#fff';x.fillRect(p.x+14,p.y+6,6,6);
+x.restore();
+x.fillStyle='#000';x.font='18px sans-serif';x.textAlign='left';
+x.fillText('コイン '+coins.filter(o=>o.got).length+'/'+coins.length+'  タイム '+(t/60).toFixed(1),10,24);
+if(state!='play'){x.fillStyle='rgba(0,0,0,.6)';x.fillRect(0,150,800,150);x.fillStyle='#fff';x.font='36px sans-serif';x.textAlign='center';
+x.fillText(state=='win'?'ゴール!':'ゲームオーバー',400,215);x.font='20px sans-serif';x.fillText('R でリスタート',400,260)}
+}
+(function loop(){step();draw();requestAnimationFrame(loop)})();
+</script></body></html>

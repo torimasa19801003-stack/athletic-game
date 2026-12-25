@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>3D アスレチック</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#000;font-family:sans-serif;touch-action:none}
+#hud{position:fixed;top:8px;left:10px;color:#fff;font-size:18px;text-shadow:0 0 4px #000;pointer-events:none}
+#msg{position:fixed;inset:0;display:none;align-items:center;justify-content:center;color:#fff;font-size:40px;text-align:center;background:rgba(0,0,0,.5);text-shadow:0 0 6px #000}
+#jump{position:fixed;right:24px;bottom:30px;width:100px;height:100px;border-radius:50%;background:rgba(255,255,255,.3);color:#fff;display:flex;align-items:center;justify-content:center;font-size:20px;user-select:none}
+#stick{position:fixed;left:24px;bottom:30px;width:120px;height:120px;border-radius:50%;background:rgba(255,255,255,.2);touch-action:none}
+#knob{position:absolute;left:40px;top:40px;width:40px;height:40px;border-radius:50%;background:rgba(255,255,255,.6)}
+</style></head><body>
+<div id="hud"></div><div id="msg"></div>
+<div id="stick"><div id="knob"></div></div><div id="jump">JUMP</div>
+<script type="importmap">{"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+import * as THREE from 'three';
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x87ceeb);scene.fog=new THREE.Fog(0x87ceeb,40,160);
+const cam=new THREE.PerspectiveCamera(65,innerWidth/innerHeight,.1,400);
+const ren=new THREE.WebGLRenderer({antialias:true});ren.setSize(innerWidth,innerHeight);document.body.appendChild(ren.domElement);
+addEventListener('resize',()=>{ren.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()});
+scene.add(new THREE.HemisphereLight(0xffffff,0x446644,1.0));
+const sun=new THREE.DirectionalLight(0xffffff,.8);sun.position.set(30,60,20);scene.add(sun);
+
+// seeded random
+let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
+const N=80,CP=10;
+const plats=[];
+function addPlat(x,y,z,w,d,moving,col){
+  const m=new THREE.Mesh(new THREE.BoxGeometry(w,1,d),new THREE.MeshLambertMaterial({color:col}));
+  m.position.set(x,y-.5,z);scene.add(m);
+  const o={m,x,y,z,w,d,moving,bx:x,phase:rnd()*6,amp:moving?3+rnd()*4:0,dx:0};
+  plats.push(o);return o;
+}
+let x=0,y=0,z=0;
+const pal=[0x5cb85c,0x5bc0de,0xf0ad4e,0xd9534f,0xb36bd6];
+addPlat(0,0,0,10,10,false,0x888888);
+for(let i=1;i<=N;i++){
+  const hard=i/N;
+  z+=4+rnd()*(2+hard*4);
+  x=Math.max(-12,Math.min(12,x+(rnd()-.5)*(6+hard*6)));
+  y+=(rnd()-.35)*(1+hard*1.2);y=Math.max(-2,Math.min(y,i*.6));
+  const size=3.5-hard*1.8+rnd()*1.2;
+  const mv=i>8&&rnd()<.25+hard*.2;
+  const p=addPlat(x,y,z,size,size,mv,i%CP==0?0xffd700:pal[i%5]);
+  p.cp=i%CP==0;p.idx=i;
+}
+const last=plats[plats.length-1];
+const goal=new THREE.Mesh(new THREE.CylinderGeometry(.1,.1,6),new THREE.MeshLambertMaterial({color:0xffffff}));
+goal.position.set(last.x,last.y+3,last.z);scene.add(goal);
+const flag=new THREE.Mesh(new THREE.BoxGeometry(2,1,.1),new THREE.MeshLambertMaterial({color:0xff2222}));
+flag.position.set(last.x+1,last.y+5.5,last.z);scene.add(flag);
+last.m.scale.set(2.5,1,2.5);last.w*=2.5;last.d*=2.5;
+// floating decoration
+for(let i=0;i<60;i++){const s=2+rnd()*6;const c=new THREE.Mesh(new THREE.SphereGeometry(s,8,6),new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:.7}));
+ c.position.set((rnd()-.5)*200,30+rnd()*30,rnd()*z);c.scale.y=.4;scene.add(c)}
+// sea
+const sea=new THREE.Mesh(new THREE.PlaneGeometry(1000,1000),new THREE.MeshLambertMaterial({color:0x1e6fbf}));
+sea.rotation.x=-Math.PI/2;sea.position.y=-30;scene.add(sea);
+
+// player
+const pm=new THREE.Mesh(new THREE.BoxGeometry(.8,1.2,.8),new THREE.MeshLambertMaterial({color:0x3366ff}));scene.add(pm);
+const P={x:0,y:1,z:0,vy:0,j:2,on:null,cp:plats[0],coins:0};
+const R=.4,H=1.2;
+// coins
+const coins=[];
+for(const p of plats)if(p.idx&&p.idx%3==0){const c=new THREE.Mesh(new THREE.TorusGeometry(.3,.1,8,16),new THREE.MeshLambertMaterial({color:0xffd700}));
+ c.position.set(p.x,p.y+1.5,p.z);scene.add(c);coins.push({c,p,got:false})}
+
+// gimmick gates
+const MODES={normal:{name:'通常',col:0x44dd66},rev:{name:'操作反転!',col:0xaa33ff},low:{name:'低重力',col:0x33ddff},fast:{name:'高速',col:0xff9922}};
+let mode='normal';
+const gates=[];
+for(const p of plats){const i=p.idx;if(!i)continue;let m=null;
+ if(i%6==2&&i>6)m='rev';else if(i%6==4&&i>6)m='normal';
+ if(!m)continue;
+ const g=new THREE.Mesh(new THREE.TorusGeometry(1.4,.12,8,24),new THREE.MeshBasicMaterial({color:MODES[m].col}));
+ scene.add(g);gates.push({g,p,m,in:false})}
+function setMode(m){mode=m;scene.background.set(m=='rev'?0xb58be0:m=='low'?0x9fe8ff:m=='fast'?0xffc98a:0x87ceeb);scene.fog.color.copy(scene.background)}
+
+// input
+const k={};let stk={x:0,y:0};
+addEventListener('keydown',e=>{if(e.repeat)return;k[e.code]=1;if(e.code=='Space'||e.code=='ArrowUp'&&false){e.preventDefault();jump()}if(e.code=='KeyR')respawn(true)});
+addEventListener('keyup',e=>k[e.code]=0);
+function jump(){if(done){restart();return}if(P.j>0){P.vy=P.jv||9;P.j--;P.on=null}}
+const jb=document.getElementById('jump');
+jb.addEventListener('touchstart',e=>{e.preventDefault();jump()},{passive:false});
+const st=document.getElementById('stick'),kn=document.getElementById('knob');
+function sm(e){e.preventDefault();
+ if(e.type=='pointerdown')st.setPointerCapture(e.pointerId);
+ if(e.type=='pointerup'||e.type=='pointercancel'||e.type=='lostpointercapture'||(e.type=='pointermove'&&!e.buttons&&e.pointerType=='mouse')){stk={x:0,y:0};kn.style.left=kn.style.top='40px';return}
+ if(e.type=='pointermove'&&!st.hasPointerCapture(e.pointerId))return;
+ const r=st.getBoundingClientRect();let dx=(e.clientX-r.left-60)/50,dy=(e.clientY-r.top-60)/50;const l=Math.hypot(dx,dy);if(l>1){dx/=l;dy/=l}
+ stk={x:dx,y:dy};kn.style.left=40+dx*40+'px';kn.style.top=40+dy*40+'px'}
+['pointerdown','pointermove','pointerup','pointercancel','lostpointercapture'].forEach(n=>st.addEventListener(n,sm));
+const clearKeys=()=>{for(const q in k)k[q]=0;stk={x:0,y:0}};
+addEventListener('blur',clearKeys);document.addEventListener('visibilitychange',clearKeys);
+jb.addEventListener('click',jump);
+
+let t0=performance.now(),done=false,time=0,deaths=0,camYaw=0;window.dbg=()=>JSON.stringify({k,stk,P:{x:P.x,y:P.y,z:P.z}});
+function respawn(manual){setMode('normal');const c=P.cp;P.x=c.x;P.y=c.y+1;P.z=c.z;P.vy=0;P.j=2;P.on=null;if(!manual)deaths++}
+function restart(){P.cp=plats[0];P.coins=0;coins.forEach(c=>{c.got=false;c.c.visible=true});respawn(true);time=0;deaths=0;done=false;msg.style.display='none'}
+const msg=document.getElementById('msg'),hud=document.getElementById('hud');
+const clock=new THREE.Clock();
+function loop(){
+  requestAnimationFrame(loop);
+  const dt=Math.min(clock.getDelta(),.05);const T=clock.elapsedTime;
+  for(const p of plats){if(p.moving){const nx=p.bx+Math.sin(T*.8+p.phase)*p.amp;p.dx=nx-p.x;p.x=nx;p.m.position.x=nx}else p.dx=0}
+  if(!done){
+    time+=dt;
+    let mx=-((k.KeyD||k.ArrowRight?1:0)-(k.KeyA||k.ArrowLeft?1:0)+stk.x);
+    let mz=(k.KeyW||k.ArrowUp?1:0)-(k.KeyS||k.ArrowDown?1:0)-stk.y;
+    const l=Math.hypot(mx,mz);if(l>1){mx/=l;mz/=l}
+    if(mode=='rev'){mx=-mx;mz=-mz}
+    const spd=mode=='fast'?11:6.5,grav=mode=='low'?9:24,jv=mode=='low'?11:9;
+    P.jv=jv;
+    if(P.on){P.x+=P.on.dx}
+    P.x+=mx*spd*dt;P.z+=mz*spd*dt;
+    const prev=P.y;P.vy-=grav*dt;P.y+=P.vy*dt;P.on=null;
+    if(P.vy<=0)for(const p of plats){
+      if(Math.abs(P.x-p.x)<p.w/2+R*.6&&Math.abs(P.z-p.z)<p.d/2+R*.6&&prev>=p.y-.05&&P.y<=p.y){
+        P.y=p.y;P.vy=0;P.j=2;P.on=p;if(p.cp)P.cp=p;break}
+    }
+    if(P.y<-25)respawn();
+    for(const c of coins)if(!c.got&&Math.hypot(P.x-c.c.position.x,P.z-c.c.position.z)<.9&&Math.abs(P.y+.6-c.c.position.y)<1){c.got=true;c.c.visible=false;P.coins++}
+    for(const q of gates){const near=Math.abs(P.z-q.p.z)<.6&&Math.abs(P.x-q.p.x)<1.6&&Math.abs(P.y+.6-(q.p.y+1.6))<1.6;
+      if(near&&!q.in&&mode!=q.m){setMode(q.m)}q.in=near}
+    if(P.on===last){done=true;msg.innerHTML='ゴール!🎉<br><small>タイム '+time.toFixed(1)+'秒 / コイン '+P.coins+'/'+coins.length+' / 落下 '+deaths+'回<br>タップかスペースでもう一度</small>';msg.style.display='flex'}
+  }
+  for(const c of coins){c.c.rotation.y=T*3;c.c.position.x=c.p.x;c.c.position.z=c.p.z}
+  for(const q of gates){q.g.position.set(q.p.x,q.p.y+1.6,q.p.z);q.g.scale.setScalar(1+Math.sin(T*4)*.05)}
+  flag.rotation.y=Math.sin(T*3)*.3;
+  pm.position.set(P.x,P.y+H/2,P.z);
+  cam.position.lerp(new THREE.Vector3(P.x*.7,P.y+6,P.z-9),.1);
+  cam.lookAt(P.x,P.y+1,P.z+4);
+  hud.innerHTML='進捗 '+Math.round(Math.max(0,P.z)/last.z*100)+'%  コイン '+P.coins+'/'+coins.length+'  タイム '+time.toFixed(1)+'  落下 '+deaths+'  状態:'+MODES[mode].name+'<br><small>リング: 紫=操作反転 緑=解除 / WASD:移動 Space:ジャンプ(2段) R:チェックポイントへ</small>';
+  ren.render(scene,cam);
+}
+cam.position.set(0,7,-9);
+loop();
+</script></body></html>
